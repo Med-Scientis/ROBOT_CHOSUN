@@ -25,7 +25,7 @@ jobs:
         run: |
           arduino-cli compile --fqbn esp32:esp32:esp32 --output-dir build firmware/r4_diagnostic
           test -s build/r4_diagnostic.ino.bin
-          sha256sum build/*.bin > build/SHA256SUMS
+          (cd build && sha256sum *.bin > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: r4-diagnostic-esp32
