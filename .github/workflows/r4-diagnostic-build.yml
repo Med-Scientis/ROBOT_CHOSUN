@@ -3,6 +3,9 @@ on:
   push:
     branches: [verify/r4-esp32-diagnostic]
 
+  pull_request:
+    branches: [firmware/r4-bench-diagnostic]
+
 permissions:
   contents: read
 
