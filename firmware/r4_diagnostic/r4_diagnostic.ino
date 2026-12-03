@@ -24,6 +24,8 @@ bool probeSent;
 uint32_t lastProbeMs;
 uint32_t returnedTimeout;
 const char* canState = "STARTING";
+float straightDeg = NAN;
+int flexSign = 0;
 
 bool readBytes(uint8_t address, uint8_t reg, uint8_t* bytes, size_t count) {
   Wire.beginTransmission(address);
@@ -45,6 +47,45 @@ const char* readAngle(float& degrees) {
   const uint16_t count = ((raw[0] & 0x0F) << 8) | raw[1];
   degrees = count * (360.0f / 4096.0f);
   return "OK";
+}
+
+float deltaFromStraight(float raw) {
+  float delta = raw - straightDeg;
+  if (delta >= 180.0f) delta -= 360.0f;
+  if (delta < -180.0f) delta += 360.0f;
+  return delta;
+}
+
+float jointDegrees(float raw) {
+  return flexSign ? flexSign * deltaFromStraight(raw) : NAN;
+}
+
+void calibrateAngle(bool zero) {
+  flexSign = 0;
+  if (zero) straightDeg = NAN;
+  if (!zero && !isfinite(straightDeg)) {
+    Serial.printf("#ERROR ZERO_REQUIRED\n");
+    return;
+  }
+  float raw = NAN;
+  const char* status = wireReady ? readAngle(raw) : "BUS_INIT_ERR";
+  if (strcmp(status, "OK") != 0) {
+    Serial.printf("#ERROR AS5600_%s\n", status);
+    return;
+  }
+  if (zero) {
+    straightDeg = raw;
+    Serial.printf("#OK ZERO raw_deg=%.2f\n", raw);
+    return;
+  }
+  const float delta = deltaFromStraight(raw);
+  // A modest, intentional bend distinguishes the sign from jitter or a half-turn.
+  if (fabsf(delta) < 5.0f || fabsf(delta) > 90.0f) {
+    Serial.printf("#ERROR BEND_RANGE\n");
+    return;
+  }
+  flexSign = delta > 0 ? 1 : -1;
+  Serial.printf("#OK BEND sign=%d joint_deg=%.2f\n", flexSign, jointDegrees(raw));
 }
 
 const char* readAdcShot(uint16_t config, int16_t& sample) {
@@ -150,6 +191,7 @@ void printReport() {
   if (strcmp(canState, "READ_OK") == 0) {
     Serial.printf(" TIMEOUT_raw=%lu", (unsigned long)returnedTimeout);
   }
+  Serial.printf(" joint_deg=%.2f", jointDegrees(angle));
   Serial.println();
 }
 

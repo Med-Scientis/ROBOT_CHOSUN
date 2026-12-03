@@ -64,7 +64,9 @@ void record(const char* label) {
   }
   if (isRest) restCounts = float(double(total) / count);
 
-  Serial.printf("label,emg_us,a0_V,mav50_mV,angle_us,raw_deg,angle_status\n");
+  const bool calibrated = flexSign != 0;
+  Serial.printf("label,emg_us,a0_V,mav50_mV,angle_us,raw_deg,angle_status%s\n",
+                calibrated ? ",joint_deg" : "");
   size_t first = 0, next = 0;
   double sum = 0;
   uint32_t contiguousStart = samples[0].us;
@@ -90,9 +92,11 @@ void record(const char* label) {
     // Emit each independent angle reading once, with its own completion time.
     if (next < angleCount && angles[next].us <= s.us) {
       const Angle& a = angles[next++];
-      Serial.printf("%lu,%.2f,%s\n", (unsigned long)a.us, a.degrees, a.status);
+      Serial.printf("%lu,%.2f,%s", (unsigned long)a.us, a.degrees, a.status);
+      if (calibrated) Serial.printf(",%.2f", jointDegrees(a.degrees));
+      Serial.println();
     } else {
-      Serial.printf(",,\n");
+      Serial.printf(calibrated ? ",,,\n" : ",,\n");
     }
   }
   Serial.printf("#END %s samples=%u angles=%u\n", label, unsigned(count), unsigned(angleCount));
@@ -111,6 +115,8 @@ void checkCaptureCommand() {
         if (!strcmp(command, "REST") || !strcmp(command, "WIRE") ||
             !strcmp(command, "HOLD") || !strcmp(command, "FLEX")) {
           capture::record(command);
+        } else if (!strcmp(command, "ZERO") || !strcmp(command, "BEND")) {
+          calibrateAngle(!strcmp(command, "ZERO"));
         } else {
           Serial.printf("#ERROR UNKNOWN_COMMAND\n");
         }

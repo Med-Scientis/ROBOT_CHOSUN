@@ -1,0 +1,38 @@
+name: Compile R4 ESP32 diagnostic
+on:
+  push:
+    branches: [verify/r4-esp32-diagnostic]
+
+  pull_request:
+    branches: [firmware/r4-bench-diagnostic]
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install ESP32 board tools
+        env:
+          ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.12
+      - name: Compile ESP32 Dev Module
+        run: |
+          arduino-cli compile --fqbn esp32:esp32:esp32 --output-dir build firmware/r4_diagnostic
+          test -s build/r4_diagnostic.ino.bin
+          (cd build && sha256sum *.bin > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r4-diagnostic-esp32
+          path: |
+            build/*.bin
+            build/SHA256SUMS
+          if-no-files-found: error
