@@ -47,29 +47,38 @@ const char* readAngle(float& degrees) {
   return "OK";
 }
 
-const char* readA0(float& volts) {
+const char* readAdcShot(uint16_t config, int16_t& sample) {
   Wire.beginTransmission(kAdcAddress);
   Wire.write(0x01);
-  Wire.write(uint8_t(kAdcConfig >> 8));
-  Wire.write(uint8_t(kAdcConfig));
+  Wire.write(uint8_t(config >> 8));
+  Wire.write(uint8_t(config));
   if (Wire.endTransmission() != 0) return "I2C_ERR";
 
   const uint32_t started = millis();
   uint8_t bytes[2];
   do {
-    delay(2);
+    if (config == kAdcConfig) delay(2);
+    else delayMicroseconds(200);
     if (!readBytes(kAdcAddress, 0x01, bytes, 2)) return "I2C_ERR";
     const uint16_t actual = (uint16_t(bytes[0]) << 8) | bytes[1];
-    if ((actual & 0x7FFF) != (kAdcConfig & 0x7FFF)) return "CONFIG_ERR";
+    if ((actual & 0x7FFF) != (config & 0x7FFF)) return "CONFIG_ERR";
     if (actual & 0x8000) {
       if (!readBytes(kAdcAddress, 0x00, bytes, 2)) return "I2C_ERR";
-      const int16_t sample = int16_t((uint16_t(bytes[0]) << 8) | bytes[1]);
-      volts = sample * 0.000125f;
+      sample = int16_t((uint16_t(bytes[0]) << 8) | bytes[1]);
       return "OK";
     }
   } while (millis() - started < 25);
   return "ADC_TIMEOUT";
 }
+
+const char* readA0(float& volts) {
+  int16_t sample;
+  const char* status = readAdcShot(kAdcConfig, sample);
+  if (strcmp(status, "OK") == 0) volts = sample * 0.000125f;
+  return status;
+}
+
+#include "capture.h"
 
 bool startCan() {
   twai_general_config_t setup =
@@ -157,6 +166,7 @@ void setup() {
 void loop() {
   static uint32_t lastReportMs;
   serviceCan();
+  checkCaptureCommand();
   if (millis() - lastReportMs >= 250) {
     lastReportMs = millis();
     printReport();
