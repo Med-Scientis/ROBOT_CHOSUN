@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Second Muscle · 근전도 기록 비교</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f5;color:#18362f;font:16px/1.55 system-ui,sans-serif}
+main{max-width:1200px;margin:auto;padding:32px 20px}h1{margin:0;font-size:clamp(24px,4vw,38px)}p{margin:8px 0 18px}
+.controls,article{background:white;border:1px solid #cedbd5;border-radius:12px;padding:16px}
+.controls{display:flex;align-items:center;gap:18px;flex-wrap:wrap}.controls label{display:flex;align-items:center;gap:8px}
+input[type=number]{width:6em;padding:6px}button,input{font:inherit}button{background:#174e40;color:white;border:0;border-radius:6px;padding:9px 14px;cursor:pointer}
+#status{min-height:1.5em;margin:12px 0}#grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+h2{margin:0 0 6px;font-size:19px}article p{font-size:13px;color:#485b54;margin:0}svg{width:100%;display:block}
+@media(max-width:720px){#grid{grid-template-columns:1fr}main{padding:20px 12px}}
+</style>
+<main>
+<h1>근전도와 팔꿈치 각도</h1>
+<p>같은 측정 폴더의 REST, WIRE, HOLD, FLEX CSV를 함께 선택하세요.</p>
+<div class="controls">
+<button id="choose">CSV 4개 열기</button><input id="files" type="file" accept=".csv" multiple hidden>
+<label>근전도 기준선 (mV) <input id="threshold" type="number" min="0" step="any" placeholder="선택"></label>
+<label><input id="reverse" type="checkbox"> 굽힐 때 센서 각도가 감소함</label>
+</div>
+<div id="status" role="status"></div><div id="grid"></div>
+</main>
+<script>
+'use strict';
+const names = {REST:'휴식', WIRE:'전극선 흔들기', HOLD:'힘주고 버티기', FLEX:'팔 굽혔다 펴기'};
+const header = 'label,emg_us,a0_V,mav50_mV,angle_us,raw_deg,angle_status';
+const byId = id => document.getElementById(id);
+let trials = [];
+let loadVersion = 0;
+
+function numeric(field) {
+  return field.trim() ? Number(field) : NaN;
+}
+function parseTrial(csv) {
+  const lines = csv.trim().split(/\r?\n/);
+  const columns = lines.shift();
+  const calibrated = columns === header+',joint_deg';
+  if ((!calibrated && columns !== header) || !lines.length) throw Error('R4 기록기 CSV 형식을 확인하세요.');
+  const emg = [], angle = [];
+  let name = '', lastEmg = -1, lastAngle = -1, lastRaw = NaN, delta = 0, errors = 0;
+  for (const line of lines) {
+    const parts = line.split(',');
+    const [label, et, , mv, at, deg, state] = parts;
+    if (parts.length !== (calibrated ? 8 : 7) || !Object.hasOwn(names,label) || (name && label !== name))
+      throw Error('동작 이름이나 CSV 열이 올바르지 않습니다.');
+    name = label;
+    const t = numeric(et) / 1e6;
+    if (!Number.isFinite(t) || t < 0 || t <= lastEmg) throw Error(label+' 근전도 시각 오류');
+    emg.push([t,numeric(mv),t-lastEmg > 0.010]);
+    lastEmg = t;
+    if (!at && !deg && !state) continue;
+    const a = numeric(at) / 1e6, raw = numeric(deg);
+    if (!Number.isFinite(a) || a < 0 || a <= lastAngle) throw Error(label+' 각도 시각 오류');
+    const newSegment = !Number.isFinite(lastRaw) || a-lastAngle > 0.060;
+    lastAngle = a;
+    if (state !== 'OK' || !Number.isFinite(raw) || (calibrated && !Number.isFinite(numeric(parts[7])))) {
+      ++errors;
+      lastRaw = NaN;
+      continue;
+    }
+    if (calibrated) delta = numeric(parts[7]);
+    else delta = newSegment ? 0 : delta + ((raw-lastRaw+540)%360)-180;
+    angle.push([a,delta,newSegment]);
+    lastRaw = raw;
+  }
+  return {name,emg,angle,errors,calibrated};
+}
+
+const ns = 'http://www.w3.org/2000/svg';
+function element(parent,tag,attrs,label) {
+  const node = document.createElementNS(ns,tag);
+  for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+  if (label !== undefined) node.textContent = label;
+  parent.append(node);
+  return node;
+}
+function chart(svg, data, y, title, color, lo, hi, timeMax, sign, line) {
+  const left=48, right=486, top=y+22, bottom=y+88;
+  const x=t=>left+t/timeMax*(right-left);
+  const scale=v=>bottom-(v-lo)/(hi-lo)*(bottom-top);
+  element(svg,'text',{x:left,y:y+14,fill:color,'font-size':13},title);
+  for (const value of [lo,(lo+hi)/2,hi]) {
+    const pos=scale(value);
+    element(svg,'path',{d:'M'+left+' '+pos+'H'+right,stroke:'#dae2df'});
+    element(svg,'text',{x:left-5,y:pos+4,'text-anchor':'end','font-size':11},Number(value.toFixed(2)));
+  }
+  let path='',pen=false;
+  for (const [t,value,breakBefore] of data) {
+    if (!Number.isFinite(value)) { pen=false; continue; }
+    path+=(pen && !breakBefore?'L':'M')+x(t).toFixed(2)+' '+scale(sign*value).toFixed(2);
+    pen=true;
+  }
+  element(svg,'path',{d:path,fill:'none',stroke:color,'stroke-width':1.5});
+  if (Number.isFinite(line)) element(svg,'path',{d:'M'+left+' '+scale(line)+'H'+right,stroke:'#a74e18','stroke-dasharray':'6 4'});
+  if (y>0) for (let i=0;i<=5;i++) {
+    const t=timeMax*i/5;
+    element(svg,'text',{x:x(t),y:bottom+16,'text-anchor':'middle','font-size':11},Number(t.toFixed(2))+' s');
+  }
+}
+function render() {
+  const grid=byId('grid');
+  grid.replaceChildren();
+  const threshold = numeric(byId('threshold').value);
+  const thresholdLine = threshold >= 0 ? threshold : NaN;
+  const sign=byId('reverse').checked ? -1 : 1;
+  byId('reverse').disabled = trials.length>0 && trials.every(t=>t.calibrated);
+  let amp=Math.max(1,thresholdLine || 0), lo=0, hi=0, timeMax=1;
+  for (const trial of trials) {
+    timeMax=Math.max(timeMax,trial.emg[trial.emg.length-1][0]);
+    for (const [,v] of trial.emg) if (Number.isFinite(v)) amp=Math.max(amp,v);
+    const direction=trial.calibrated ? 1 : sign;
+    for (const [,v] of trial.angle) {lo=Math.min(lo,direction*v);hi=Math.max(hi,direction*v);}
+  }
+  if (hi-lo<2) {lo-=1;hi+=1;}
+  for (const trial of trials) {
+    const card=document.createElement('article'), title=document.createElement('h2');
+    title.textContent=names[trial.name]+' · '+trial.name;
+    card.append(title);
+    const svg=element(card,'svg',{viewBox:'0 0 508 215',role:'img','aria-label':title.textContent+' 근전도와 각도 그래프'});
+    chart(svg,trial.emg,0,'근전도 활동량 (mV)','#167656',0,amp,timeMax,1,thresholdLine);
+    chart(svg,trial.angle,108,trial.calibrated ? '굽힘 각도 (°)' : '각도 변화 (°)','#275599',lo,hi,timeMax,trial.calibrated ? 1 : sign,NaN);
+    const info=document.createElement('p');
+    info.textContent='근전도 '+trial.emg.length+'개 · 유효 각도 '+trial.angle.length+'개 · 각도 오류 '+trial.errors+'개';
+    card.append(info);grid.append(card);
+  }
+}
+async function loadFiles(files) {
+  const version=++loadVersion;
+  try {
+    if (files.length!==4) throw Error('같은 폴더의 CSV 4개를 함께 선택하세요.');
+    const results=await Promise.all(files.map(async f=>parseTrial(await f.text())));
+    const byName=new Map(results.map(r=>[r.name,r]));
+    if (byName.size!==4) throw Error('동작이 중복됐습니다. REST, WIRE, HOLD, FLEX를 하나씩 선택하세요.');
+    if (version!==loadVersion) return;
+    trials=Object.keys(names).map(n=>byName.get(n));
+    byId('status').textContent=trials.every(t=>t.calibrated)
+      ? '팔을 편 자세가 0°이고, 굽힘이 양수입니다.'
+      : '보정된 기록은 팔을 편 자세가 0°입니다. 미보정 기록은 연속 측정 구간의 첫 값부터 각도 변화를 표시합니다.';
+  } catch (error) {
+    if (version!==loadVersion) return;
+    trials=[];byId('status').textContent=error.message;
+  }
+  render();
+}
+byId('choose').onclick=()=>byId('files').click();
+byId('files').onchange=e=>{const files=Array.from(e.target.files);e.target.value='';loadFiles(files);};
+byId('threshold').oninput=render;byId('reverse').onchange=render;
+</script>
+</html>
